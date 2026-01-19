@@ -1,273 +1,255 @@
-import { useEffect, useRef, useState } from "react";
+import { Children, useEffect, useRef, useState } from "react";
 import { initialBoard } from "../../Constants";
 import { Piece, Position } from "../../models";
 import { Board } from "../../models/Board";
-import { Pawn } from "../../models/Pawn";
-import {
-  bishopMove,
-  getPossibleBishopMoves,
-  getPossibleKingMoves,
-  getPossibleKnightMoves,
-  getPossiblePawnMoves,
-  getPossibleQueenMoves,
-  getPossibleRookMoves,
-  kingMove,
-  knightMove,
-  pawnMove,
-  queenMove,
-  rookMove,
-} from "../../referee/rules";
-import { PieceType, TeamType } from "../../Types";
+import { BoardHistory, MoveType, PieceType, TeamType, Variant } from "../../Types";
 import Chessboard from "../Chessboard/Chessboard";
-import { Howl } from "howler";
-
-const moveSound = new Howl({
-  src: ["/sounds/move-self.mp3"],
-});
-
-const captureSound = new Howl({
-  src: ["/sounds/capture.mp3"],
-});
-
-const checkmateSound = new Howl({
-  src: ["/sounds/move-check.mp3"],
-});
+import { createHistory } from "../../utils/history";
+import { useRefX, useRenderer } from "../../utils/utils";
+import { playSound, gameStartSound } from "./sounds";
+import "./Referee.css";
+import { Timer } from "./Timer";
+import { useStartTimer } from "../../utils/timer";
 
 export default function Referee() {
-  const [board, setBoard] = useState<Board>(initialBoard.clone());
-  const [promotionPawn, setPromotionPawn] = useState<Piece>();
-  const modalRef = useRef<HTMLDivElement>(null);
-  const checkmateModalRef = useRef<HTMLDivElement>(null);
+  const rerender = useRenderer();
 
-  function playMove(playedPiece: Piece, destination: Position): boolean {
-    // If the playing piece doesn't have any moves return
-    if (playedPiece.possibleMoves === undefined) return false;
+  const boardRef = useRefX<Board>(initialBoard);
+  const { current: board } = boardRef;
 
-    // Prevent the inactive team from playing
-    if (playedPiece.team === TeamType.OUR && board.totalTurns % 2 !== 1)
-      return false;
-    if (playedPiece.team === TeamType.OPPONENT && board.totalTurns % 2 !== 0)
-      return false;
-
-    let playedMoveIsValid = false;
-
-    const validMove = playedPiece.possibleMoves?.some((m) =>
-      m.samePosition(destination)
-    );
-
-    if (!validMove) return false;
-
-    const enPassantMove = isEnPassantMove(
-      playedPiece.position,
-      destination,
-      playedPiece.type,
-      playedPiece.team
-    );
-
-    // playMove modifies the board thus we
-    // need to call setBoard
-    setBoard(() => {
-      const clonedBoard = board.clone();
-      clonedBoard.totalTurns += 1;
-      // Playing the move
-      playedMoveIsValid = clonedBoard.playMove(
-        enPassantMove,
-        validMove,
-        playedPiece,
-        destination
-      );
-
-      if (playedMoveIsValid) {
-        moveSound.play();
-      }
-
-      if (clonedBoard.winningTeam !== undefined) {
-        checkmateModalRef.current?.classList.remove("hidden");
-        checkmateSound.play();
-      }
-
-      return clonedBoard;
-    });
-
-    // This is for promoting a pawn
-    let promotionRow = playedPiece.team === TeamType.OUR ? 7 : 0;
-
-    if (destination.y === promotionRow && playedPiece.isPawn) {
-      modalRef.current?.classList.remove("hidden");
-      setPromotionPawn((previousPromotionPawn) => {
-        const clonedPlayedPiece = playedPiece.clone();
-        clonedPlayedPiece.position = destination.clone();
-        return clonedPlayedPiece;
-      });
-    }
-
-    return playedMoveIsValid;
+  const fenNotation = useRef("");
+  function calculateHash() {
+    window.location.hash = fenNotation.current = board.serialize();
   }
+  const { addRef, clearTimer } = useStartTimer(board, rerender, calculateHash);
 
-  function isEnPassantMove(
-    initialPosition: Position,
-    desiredPosition: Position,
-    type: PieceType,
-    team: TeamType
-  ) {
-    const pawnDirection = team === TeamType.OUR ? 1 : -1;
+  const [myTeam, setMyTeam] = useState("w");
+  const [history] = useState(() => createHistory<BoardHistory>({
+    state: board,
+    moveResult: {
+      type: MoveType.MOVED,
+    },
+  }));
 
-    if (type === PieceType.PAWN) {
-      if (
-        (desiredPosition.x - initialPosition.x === -1 ||
-          desiredPosition.x - initialPosition.x === 1) &&
-        desiredPosition.y - initialPosition.y === pawnDirection
-      ) {
-        const piece = board.pieces.find(
-          (p) =>
-            p.position.x === desiredPosition.x &&
-            p.position.y === desiredPosition.y - pawnDirection &&
-            p.isPawn &&
-            (p as Pawn).enPassant
-        );
-        if (piece) {
-          return true;
+  useEffect(() => {
+    const hashChangeEvent = () => {
+      let hash = decodeURIComponent(window.location.hash ?? '');
+      if (hash) {
+        hash = hash.substring(1);
+        if (hash && fenNotation.current !== hash) {
+          const lb = Board.deserialize(hash);
+          if (lb) {
+            boardRef.current = lb;
+          }
+          fenNotation.current = hash;
+          rerender();
         }
       }
     }
+    window.addEventListener("hashchange", hashChangeEvent)
 
-    return false;
+    hashChangeEvent();
+    gameStartSound.play();
+
+    return () => window.removeEventListener("hashchange", hashChangeEvent);
+  }, []);
+
+  const [promotionPawn, setPromotionPawn] = useState<Piece>();
+  const [rotated, setRotated] = useState(false);
+
+  const finalRotated = myTeam === TeamType.WHITE ? rotated : !rotated;
+  function playMove(playedPiece: Piece, destination: Position) {
+    // MUST give a valid move
+    const moveResult = board.playMove(playedPiece, destination);
+    if (moveResult.winner && board.timedGame) {
+      clearTimer();
+    }
+    if (moveResult.shouldPromote) {
+      setPromotionPawn(playedPiece);
+    } else {
+      playSound(moveResult);
+      calculateHash();
+    }
+    rerender();
+
+    history.pushState({
+      state: board,
+      moveResult,
+    });
   }
 
-  //TODO
-  //Add stalemate!
-  function isValidMove(
-    initialPosition: Position,
-    desiredPosition: Position,
-    type: PieceType,
-    team: TeamType
-  ) {
-    let validMove = false;
-    switch (type) {
-      case PieceType.PAWN:
-        validMove = pawnMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-        break;
-      case PieceType.KNIGHT:
-        validMove = knightMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-        break;
-      case PieceType.BISHOP:
-        validMove = bishopMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-        break;
-      case PieceType.ROOK:
-        validMove = rookMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-        break;
-      case PieceType.QUEEN:
-        validMove = queenMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-        break;
-      case PieceType.KING:
-        validMove = kingMove(
-          initialPosition,
-          desiredPosition,
-          team,
-          board.pieces
-        );
-    }
-
-    return validMove;
+  function doClone() {
+    const hash = window.location.hash.substring(1);
+    window.open(window.location.href.split('#')[0] + '#' + hash, "_blank");
+  }
+  function newGame(v: Variant) {
+    window.open(window.location.href.split(/\#|\?/)[0] + (v ? '?v=' + v : ''));
   }
 
   function promotePawn(pieceType: PieceType) {
     if (promotionPawn === undefined) {
       return;
     }
-
-    setBoard((previousBoard) => {
-      const clonedBoard = board.clone();
-      clonedBoard.pieces = clonedBoard.pieces.reduce((results, piece) => {
-        if (piece.samePiecePosition(promotionPawn)) {
-          results.push(
-            new Piece(piece.position.clone(), pieceType, piece.team, true)
-          );
-        } else {
-          results.push(piece);
-        }
-        return results;
-      }, [] as Piece[]);
-
-      clonedBoard.calculateAllMoves();
-
-      return clonedBoard;
-    });
-
-    modalRef.current?.classList.add("hidden");
-  }
-
-  function promotionTeamType() {
-    return promotionPawn?.team === TeamType.OUR ? "w" : "b";
+    const result = board.promote(promotionPawn, pieceType);
+    playSound(result);
+    setPromotionPawn(undefined);
+    calculateHash();
   }
 
   function restartGame() {
-    checkmateModalRef.current?.classList.add("hidden");
-    setBoard(initialBoard.clone());
+    //@ts-ignore
+    boardRef.current = null;
+    rerender();
+  }
+
+  function load() {
+    const fen = prompt("Enter FEN");
+    if (!fen) {
+      return;
+    }
+    const newBoard = Board.deserialize(fen);
+    if (!newBoard) {
+      alert("Invalid FEN!");
+      return;
+    }
+    boardRef.current = newBoard;
+    rerender();
+  }
+
+  function configTiming() {
+    const t = prompt("Enter time in total,plus ( Will reset for all players ):");
+    if (!t?.length) {
+      return;
+    }
+    const [total, plus] = t.split(',').map(t => parseInt(t)).map(i => isNaN(i) ? 0 : i);
+    if (!total) {
+      alert("Invalid!");
+      return;
+    }
+    board.timedGame = {
+      total: total * 60,
+      plus
+    };
+    rerender();
   }
 
   return (
     <>
-      <p style={{ color: "white", fontSize: "24px", textAlign: "center" }}>
-        Total turns: {board.totalTurns}
-      </p>
-      <div className="modal hidden" ref={modalRef}>
-        <div className="modal-body">
-          <img
-            onClick={() => promotePawn(PieceType.ROOK)}
-            src={`/assets/images/rook_${promotionTeamType()}.png`}
-          />
-          <img
-            onClick={() => promotePawn(PieceType.BISHOP)}
-            src={`/assets/images/bishop_${promotionTeamType()}.png`}
-          />
-          <img
-            onClick={() => promotePawn(PieceType.KNIGHT)}
-            src={`/assets/images/knight_${promotionTeamType()}.png`}
-          />
-          <img
-            onClick={() => promotePawn(PieceType.QUEEN)}
-            src={`/assets/images/queen_${promotionTeamType()}.png`}
-          />
-        </div>
+      <div className="controls">
+        <LeftPanel values={{ myTeam, rotated }} handlers={{ configTiming, setMyTeam, setRotated, doClone, board, load, restartGame, newGame }}>
+
+          <h3 className={`header ${board.variant}`}>
+            {board.variant ? <div>{board.variant.toUpperCase()}</div> : ""}Total turns: {board.totalTurns}
+          </h3>
+        </LeftPanel>
       </div>
-      <div className="modal hidden" ref={checkmateModalRef}>
-        <div className="modal-body">
-          <div className="checkmate-body">
-            <span>
-              The winning team is{" "}
-              {board.winningTeam === TeamType.OUR ? "white" : "black"}!
-            </span>
-            <button onClick={restartGame}>Play again</button>
+      {promotionPawn ?
+        <div className='modal'>
+          <div className="modal-body pawn-promoter">
+            <img
+              onClick={() => promotePawn(PieceType.ROOK)}
+              src={`/assets/images/rook_${promotionPawn.team}.png`}
+            />
+            <img
+              onClick={() => promotePawn(PieceType.BISHOP)}
+              src={`/assets/images/bishop_${promotionPawn.team}.png`}
+            />
+            <img
+              onClick={() => promotePawn(PieceType.KNIGHT)}
+              src={`/assets/images/knight_${promotionPawn.team}.png`}
+            />
+            <img
+              onClick={() => promotePawn(PieceType.QUEEN)}
+              src={`/assets/images/queen_${promotionPawn.team}.png`}
+            />
           </div>
-        </div>
+        </div> : null}
+      {(board.winningTeam || board.staleMate) ?
+        <div className='modal'>
+          <div className="modal-body">
+            <div className="checkmate-body" style={{ gap: board.staleMate ? '48px' : "" }}>
+              {
+                board.staleMate
+                  ? <div ><b>Stalemate! Draw</b></div>
+                  : <div><div style={{ textAlign: "center" }}>
+                    The winning team is{" "}
+                    <span style={{ color: board.winningTeam === TeamType.WHITE ? "white" : "black" }}>
+                      <b>{board.winningTeam === TeamType.WHITE ? "white" : "black"}!</b>
+                    </span>
+                  </div>
+                    <div><img src={`/assets/images/king_${board.winningTeam}.png`} />
+                    </div>
+                  </div>
+              }
+              <button onClick={restartGame}>Play again</button>
+            </div>
+          </div>
+        </div> : null}
+      <div className="board-container">
+        {board.timedGame ?
+          Object.entries(board.teams).map(([t, teamRef]) => {
+            return (
+              <Timer team={t as TeamType} rotated={finalRotated} key={`timer-${t}`} init={teamRef.remaining} setter={(s: any) => addRef(t as TeamType, s)} />
+            )
+          })
+
+          : null}
+
+        <Chessboard playMove={playMove} board={board} rotated={finalRotated} />
       </div>
-      <Chessboard playMove={playMove} pieces={board.pieces} />
     </>
+  );
+}
+
+function LeftPanel(props: { handlers: any; values: any; children: any; }) {
+  const {
+    handlers: {
+      doClone,
+      board,
+      load,
+      restartGame,
+      newGame,
+      setRotated,
+      configTiming,
+      setMyTeam,
+    }, values: {
+      myTeam,
+      rotated,
+    },
+    children
+  } = props;
+
+  const [expanded, setExpanded] = useState(false);
+  return <div className="controls-out">
+    {children}
+    <div className="main">
+      <button className="square" onClick={() => setExpanded(e => !e)}>☰</button>
+      <button className="square" style={{ backgroundColor: rotated ? "#9b9595" : "" }} onClick={() => setRotated((e: boolean) => !e)}>↺</button>
+    </div>
+    {expanded
+      ? <div className="expanded">
+        <button onClick={() => doClone()}>Clone Board</button>
+        <button onClick={() => { console.log(board.serialize()); }}>Log</button>
+        <button onClick={() => load()}>Load</button>
+        <button onClick={restartGame}>Reset</button>
+        <Title>New</Title>
+        <button onClick={() => newGame(Variant.REGULAR)}>Regular</button>
+        <button onClick={() => newGame(Variant.ATOMIC)}>Atomic</button>
+        <Title>Team</Title>
+        <select name="teamSel" value={myTeam} onChange={(e) => setMyTeam(e.target.value)}>
+          <option value="b">Black</option>
+          <option value="w">White</option>
+        </select>
+        <Title>Timing</Title>
+        <button onClick={() => configTiming()}>Timed</button>
+      </div> : null}
+  </div>;
+}
+
+const Title = ({ children }: any) => {
+  return (
+    <div className="centered-text-container">
+      <span className="centered-text">{children}</span>
+    </div>
   );
 }

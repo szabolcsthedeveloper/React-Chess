@@ -1,10 +1,20 @@
 #chessboard {
   display: grid;
-  grid-template-columns: repeat(8, 100px);
-  grid-template-rows: repeat(8, 100px);
-  width: 800px;
-  height: 800px;
+  grid-template-columns: repeat(8, 12.5%);
+  grid-template-rows: repeat(8, 12.5%);
+  width: 90vmin;
+  height: 90vmin;
   background-color: blue;
+  aspect-ratio: 1;
+  position: relative;
+  user-select: none;
+}
+
+#chessboard.atomic::before {
+  position: absolute;
+  content: '💥';
+  left: 100%;
+  bottom: 100%;
 }
 
 .modal {
@@ -19,40 +29,43 @@
   display: none;
 }
 
-.modal > .modal-body {
+.modal>.modal-body {
+  z-index: 2;
   position: absolute;
-  top: calc(50% - 150px);
-  left: calc(50% - 400px);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: space-around;
-  height: 300px;
-  width: 800px;
   background-color: rgba(127, 127, 127, 0.8);
+  padding: 40px;
 }
 
-.modal > .modal-body > img {
-  height: 120px;
-  padding: 20px;
+.modal>.modal-body>img {
   border-radius: 50%;
+  max-width: 20vmin;
 }
 
-.modal > .modal-body > img:hover {
+.modal>.modal-body>img:hover {
   background-color: rgba(255, 255, 255, 0.3);
   cursor: pointer;
 }
 
-.modal > .modal-body > .checkmate-body {
+.modal>.modal-body>.checkmate-body {
   display: flex;
   flex-direction: column;
-  gap: 48px;
 }
 
-.modal > .modal-body > .checkmate-body > span {
+.modal>.modal-body>.checkmate-body>div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   font-size: 32px;
+  align-items: center;
 }
 
-.modal > .modal-body > .checkmate-body > button {
+.modal>.modal-body>.checkmate-body>button {
   background-color: #779556;
   border: none;
   border-radius: 8px;
@@ -61,6 +74,6 @@
   color: white;
 }
 
-.modal > .modal-body > .checkmate-body > button:hover {
+.modal>.modal-body>.checkmate-body>button:hover {
   cursor: pointer;
 }
